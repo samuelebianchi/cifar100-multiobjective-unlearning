@@ -1,35 +1,17 @@
-from io import open
-from os import path
+from pathlib import Path
 
 from setuptools import find_packages, setup
 
-here = path.abspath(path.dirname(__file__))
-
-# get the long description from the README file
-with open(path.join(here, 'README.md'), encoding='utf-8') as f:
-    long_description = f.read()
-
-
-# get reqs
-def requirements():
-    list_requirements = []
-    with open('requirements.txt') as f:
-        for line in f:
-            list_requirements.append(line.rstrip())
-    return list_requirements
-
+here = Path(__file__).parent
 
 setup(
-      name='phn',
-      version='1.0.0',  # Required
-      description='Pareto HyperNetworks',  # Optional
-      long_description='',  # Optional
-      long_description_content_type='text/markdown',  # Optional (see note above)
-      url='',  # Optional
-      author='',  # Optional
-      author_email='',  # Optional
-      packages=find_packages(exclude=['contrib', 'docs', 'tests']),
-      # packages=find_packages(exclude=['contrib', 'docs', 'tests']),  # Required
-      python_requires='>=3.5',
-      install_requires=requirements()  # Optional
+    name="unlearning",
+    version="1.0.0",
+    description="Pareto HyperNetworks for multi-objective machine unlearning on CIFAR-100",
+    long_description=(here / "README.md").read_text(encoding="utf-8"),
+    long_description_content_type="text/markdown",
+    package_dir={"": "src"},
+    packages=find_packages(where="src"),
+    python_requires=">=3.9",
+    install_requires=(here / "requirements.txt").read_text().split(),
 )

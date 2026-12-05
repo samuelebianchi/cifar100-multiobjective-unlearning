@@ -1,11 +1,7 @@
-"""Table + plots of the retain/forget trade-off from the results of a run.
-
-python -m experiments.unlearning.plot_front outputs/ls_c0 [--epoch 50] [--split test|train]
-"""
+"""Table + plots of the retain/forget trade-off from the results of a run."""
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 
@@ -42,7 +38,7 @@ def describe_forget_classes(classes: list[int], max_shown: int = 6) -> str:
     return f"{len(classes)} classes"
 
 
-def main() -> None:
+def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "test") -> None:
     """Print the trade-off table of a run and save the plots next to its results.
 
     Reads ``<run_dir>/results.json``, ``<run_dir>/config.json`` and
@@ -52,14 +48,13 @@ def main() -> None:
     retain and forget accuracy of every evaluated ray. When the forget objective is the negative
     cross-entropy, the training-objectives plot shows the cross-entropy itself (the objective
     multiplied by -1), so that the ascent reads as an increasing curve.
-    """
-    ap = argparse.ArgumentParser()
-    ap.add_argument("run_dir")
-    ap.add_argument("--epoch", type=int, default=None, help="default: last evaluated epoch")
-    ap.add_argument("--split", default="test", choices=["test", "train"])
-    args = ap.parse_args()
 
-    run = Path(args.run_dir)
+    Args:
+        run_dir: Folder of the run.
+        epoch: Evaluated epoch to plot; if None the last one.
+        split: ``"test"`` or ``"train"``.
+    """
+    run = Path(run_dir)
     with (run / "results.json").open() as f:
         res = json.load(f)
     with (run / "config.json").open() as f:
@@ -67,8 +62,8 @@ def main() -> None:
     with (run / "train_log.json").open() as f:
         train_log = json.load(f)
     epochs = sorted(int(k.split("_")[1]) for k in res)
-    ep = args.epoch if args.epoch is not None else epochs[-1]
-    r = res[f"epoch_{ep}"][args.split]
+    ep = epoch if epoch is not None else epochs[-1]
+    r = res[f"epoch_{ep}"][split]
 
     rl, fl = r["retain_loss"], r["forget_loss"]
     retain_name = RETAIN_LOSS_NAMES.get(cfg["retain_loss"], cfg["retain_loss"])
@@ -79,7 +74,7 @@ def main() -> None:
     forget_cls = describe_forget_classes(list(cfg["forget_classes"]))
 
     print(
-        f"{run} | epoch {ep} | {args.split} set | solver {solver} | "
+        f"{run} | epoch {ep} | {split} set | solver {solver} | "
         f"retain loss: {retain_name} | forget loss: {forget_name} | forgotten classes: {forget_cls}"
     )
     print(
@@ -93,14 +88,14 @@ def main() -> None:
         )
 
     # reference model: the model before any training (epoch 0)
-    z = res.get("epoch_0", {}).get(args.split)
+    z = res.get("epoch_0", {}).get(split)
     if z is not None:
         print(
             f"{'initial':>8} {'model':>8} | {z['retain_acc'][0]:10.4f} {z['retain_loss'][0]:11.4f} | "
             f"{z['forget_acc'][0]:10.4f} {z['forget_loss'][0]:11.4f}   (epoch 0, ~pretrained)"
         )
     else:
-        print(f"initial model: not evaluated on the {args.split} split (only test at epoch 0)")
+        print(f"initial model: not evaluated on the {split} split (only test at epoch 0)")
 
     wf = [ray[1] for ray in r["ray"]]
     # 3x2 grid: the four line plots, then the bar chart over the whole last row
@@ -109,7 +104,7 @@ def main() -> None:
     ax = [fig.add_subplot(grid[i // 2, i % 2]) for i in range(4)]
     ax_bar = fig.add_subplot(grid[2, :])
     fig.suptitle(
-        f"{run.name} | {args.split} set | epoch {ep} | solver {solver} | "
+        f"{run.name} | {split} set | epoch {ep} | solver {solver} | "
         f"retain loss: {retain_name} | forget loss: {forget_name} | "
         f"forgotten classes: {forget_cls}",
         fontsize=10,
@@ -139,12 +134,12 @@ def main() -> None:
 
     # (3) retain accuracy at the evaluated epochs for the first and the last ray
     # (epoch 0 has only the test split, so epochs without this split are skipped)
-    eps = [e for e in epochs if args.split in res[f"epoch_{e}"]]
+    eps = [e for e in epochs if split in res[f"epoch_{e}"]]
     for idx in (0, -1):
         name = f"ray w_forget = {wf[idx]:.3g}"
         ax[2].plot(
             eps,
-            [res[f"epoch_{e}"][args.split]["retain_acc"][idx] for e in eps],
+            [res[f"epoch_{e}"][split]["retain_acc"][idx] for e in eps],
             "o-",
             label=name,
         )
@@ -193,15 +188,11 @@ def main() -> None:
     ax_bar.set_ylim(0, 1.1)
     ax_bar.set_xlabel("w_forget of the ray (w_retain = 1 - w_forget)")
     ax_bar.set_ylabel("accuracy")
-    ax_bar.set_title(f"Accuracy of the {len(wf)} rays, {args.split} set, epoch {ep}")
+    ax_bar.set_title(f"Accuracy of the {len(wf)} rays, {split} set, epoch {ep}")
     ax_bar.legend()
     ax_bar.grid(alpha=0.3, axis="y")
 
-    out = run / f"front_{args.split}_epoch{ep}.png"
+    out = run / f"front_{split}_epoch{ep}.png"
     fig.tight_layout()
     fig.savefig(out, dpi=150)
     print("saved", out)
-
-
-if __name__ == "__main__":
-    main()

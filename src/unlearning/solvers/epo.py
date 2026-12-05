@@ -1,40 +1,16 @@
-from abc import abstractmethod
+"""EPO (Exact Pareto Optimal) solver.
+
+Adapted from the original Pareto HyperNetworks implementation
+(https://github.com/AvivNavon/pareto-hypernetworks, MIT license).
+EPO code from: https://github.com/dbmptr/EPOSearch
+"""
 
 import cvxopt
 import cvxpy as cp
 import numpy as np
 import torch
 
-"""Implementation of Pareto HyperNetworks with:
-1. Linear scalarization
-3. EPO
-
-
-EPO code from: https://github.com/dbmptr/EPOSearch
-"""
-
-
-class Solver:
-    def __init__(self, n_tasks):
-        super().__init__()
-        self.n_tasks = n_tasks
-
-    @abstractmethod
-    def get_weighted_loss(self, losses, ray, parameters=None, **kwargs):
-        pass
-
-    def __call__(self, losses, ray, parameters, **kwargs):
-        return self.get_weighted_loss(losses, ray, parameters, **kwargs)
-
-
-class LinearScalarizationSolver(Solver):
-    """For LS we use the preference ray to weigh the losses"""
-
-    def __init__(self, n_tasks):
-        super().__init__(n_tasks)
-
-    def get_weighted_loss(self, losses, ray, parameters=None, **kwargs):
-        return (losses * ray).sum()
+from unlearning.solvers.base import Solver
 
 
 class EPOSolver(Solver):
