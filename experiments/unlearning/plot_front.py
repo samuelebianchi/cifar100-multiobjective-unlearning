@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -47,7 +48,10 @@ def main() -> None:
     Reads ``<run_dir>/results.json``, ``<run_dir>/config.json`` and
     ``<run_dir>/train_log.json`` and writes ``front_<split>_epoch<N>.png`` in ``<run_dir>``.
     The plots are: the front in loss space, the accuracies along the rays, the retain accuracy
-    at the evaluated epochs and the training objectives of every epoch.
+    at the evaluated epochs, the training objectives of every epoch and a bar chart with the
+    retain and forget accuracy of every evaluated ray. When the forget objective is the negative
+    cross-entropy, the training-objectives plot shows the cross-entropy itself (the objective
+    multiplied by -1), so that the ascent reads as an increasing curve.
     """
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
@@ -99,8 +103,11 @@ def main() -> None:
         print(f"initial model: not evaluated on the {args.split} split (only test at epoch 0)")
 
     wf = [ray[1] for ray in r["ray"]]
-    fig, axes = plt.subplots(2, 2, figsize=(12, 9))
-    ax = axes.ravel()
+    # 3x2 grid: the four line plots, then the bar chart over the whole last row
+    fig = plt.figure(figsize=(12, 13))
+    grid = fig.add_gridspec(3, 2)
+    ax = [fig.add_subplot(grid[i // 2, i % 2]) for i in range(4)]
+    ax_bar = fig.add_subplot(grid[2, :])
     fig.suptitle(
         f"{run.name} | {args.split} set | epoch {ep} | solver {solver} | "
         f"retain loss: {retain_name} | forget loss: {forget_name} | "
@@ -150,17 +157,45 @@ def main() -> None:
     # (4) training objectives: mean over the steps of each epoch (each step uses a random ray,
     # so the curves depend on the ray distribution); the two objectives have different scales,
     # hence one y axis each
+    # with the negative cross-entropy (gradient ascent) the forget objective is negative and
+    # decreasing: it is multiplied by -1 here, so the plot shows the cross-entropy that the
+    # ascent increases (or min(CE, cap) when the ascent is bounded)
+    forget_train = train_log["forget_loss"]
+    forget_train_name = forget_name
+    forget_train_label = "forget loss"
+    if cfg["forget_loss"] == "neg_ce":
+        forget_train = [-v for v in forget_train]
+        cap = cfg.get("forget_ce_cap")
+        forget_train_name = "cross-entropy" if cap is None else f"min(CE, {cap:g})"
+        forget_train_name += " (forget loss x -1)"
+        forget_train_label = "forget loss x -1"
     train_eps = range(1, len(train_log["retain_loss"]) + 1)
     ax[3].plot(train_eps, train_log["retain_loss"], color="tab:blue", label="retain loss")
     ax[3].set_xlabel("epoch")
     ax[3].set_ylabel(f"retain loss: {retain_name}", color="tab:blue")
     ax[3].tick_params(axis="y", labelcolor="tab:blue")
     ax_f = ax[3].twinx()
-    ax_f.plot(train_eps, train_log["forget_loss"], color="tab:orange", label="forget loss")
-    ax_f.set_ylabel(f"forget loss: {forget_name}", color="tab:orange")
+    ax_f.plot(train_eps, forget_train, color="tab:orange", label=forget_train_label)
+    ax_f.set_ylabel(f"forget loss: {forget_train_name}", color="tab:orange")
     ax_f.tick_params(axis="y", labelcolor="tab:orange")
     ax[3].set_title("Training objectives (mean over the epoch's random rays)")
     ax[3].grid(alpha=0.3)
+
+    # (5) bar chart: retain and forget accuracy of every evaluated ray (here the 13 rays)
+    xs = np.arange(len(wf))
+    width = 0.4
+    bars_r = ax_bar.bar(xs - width / 2, r["retain_acc"], width, label="retained classes")
+    bars_f = ax_bar.bar(xs + width / 2, r["forget_acc"], width, label="forgotten classes")
+    ax_bar.bar_label(bars_r, fmt="%.2f", fontsize=7, padding=2)
+    ax_bar.bar_label(bars_f, fmt="%.2f", fontsize=7, padding=2)
+    ax_bar.set_xticks(xs)
+    ax_bar.set_xticklabels([f"{w:.3g}" for w in wf], rotation=45)
+    ax_bar.set_ylim(0, 1.1)
+    ax_bar.set_xlabel("w_forget of the ray (w_retain = 1 - w_forget)")
+    ax_bar.set_ylabel("accuracy")
+    ax_bar.set_title(f"Accuracy of the {len(wf)} rays, {args.split} set, epoch {ep}")
+    ax_bar.legend()
+    ax_bar.grid(alpha=0.3, axis="y")
 
     out = run / f"front_{args.split}_epoch{ep}.png"
     fig.tight_layout()

@@ -2,7 +2,7 @@
 
 Objectives (preference ray = [w_retain, w_forget]):
   f_retain : cross-entropy ('ce') or KL from the original model ('kl') on retain samples
-  f_forget : 'uniform' = KL(U_S || softmax), >= 0, with U_S the
+  f_forget : 'uniform' = KL(U_S || softmax), >= 0 (recommended, paper eq. 2), with U_S the
                          uniform distribution over the surviving classes only
              'neg_ce'  = -CE, i.e. gradient ascent: unbounded, negative, NOT usable with EPO;
                          with --forget-ce-cap c it becomes -min(CE, c): same gradient as the
@@ -69,7 +69,7 @@ def retain_loss(
     """
     if kind not in ("kl", "ce"):
         raise ValueError(f"unknown retain loss kind: {kind!r}")
-    if kind == "kl":  # KL(p_theta0 || p_theta) on retain samples
+    if kind == "kl":  # KL(p_theta0 || p_theta) on retain samples (eq. 3 of the EMOO-MU paper)
         return F.kl_div(
             F.log_softmax(logits, dim=1), F.softmax(base_logits, dim=1), reduction="none"
         ).sum(dim=1)
@@ -90,7 +90,9 @@ def forget_loss(
         y: True labels, shape ``(B,)`` (used only by ``neg_ce``).
         kind: ``"uniform"`` for KL(U_S || p_theta), ``"neg_ce"`` for ``-CE``. U_S is the
             uniform distribution over the surviving classes S (all the classes except the
-            forgotten ones) and p_theta the softmax over all the classes.
+            forgotten ones) and p_theta the softmax over all the classes. It equals
+            ``-mean_{c in S} log p_theta(c) - log |S|``: it is >= 0 and goes to zero when the
+            probability is spread uniformly over S and no mass is left on the forgotten classes.
         forget_classes: Labels of the forgotten classes, shape ``(k,)`` (``uniform`` only).
         ce_cap: Only for ``neg_ce``: the cross-entropy is clamped at this value, so the loss is
             ``-min(CE, ce_cap)``. If None the ascent is unbounded.
@@ -100,26 +102,28 @@ def forget_loss(
         and unbounded below unless ``ce_cap`` is set.
     """
     if kind == "uniform":
-        # U_S: uniform over the surviving classes, 0 on the forgotten ones
+        # U_S: uniform over the surviving classes, 0 on the forgotten ones (kl_div gives 0 there)
         target = torch.ones(logits.size(1), device=logits.device)
         target[forget_classes] = 0.0
         target = (target / target.sum()).expand_as(logits)
         return F.kl_div(F.log_softmax(logits, dim=1), target, reduction="none").sum(dim=1)
     if kind != "neg_ce":
         raise ValueError(f"unknown forget loss kind: {kind!r}")
-    # 'neg_ce': gradient ascent on the forget set. The solver minimizes the loss, so the sign
-    # must be negative.
+    # 'neg_ce': gradient ascent on the forget set. The solver MINIMISES the loss, so the sign
+    # must be negative (a plain +CE would make the model learn the forget class).
     ce = F.cross_entropy(logits, y, reduction="none")
-    if ce_cap is not None:  # beyond the cap the gradient is zero, so the objective is bounded
+    if ce_cap is not None:  # beyond the cap the gradient is zero: the objective is bounded
         ce = ce.clamp(max=ce_cap)
     return -ce
 
 
 def log_eval(tag: str, split: str, res: dict[str, list]) -> None:
-    """Log an evaluation in two readable lines: the first ray (lowest w_forget), the last one (highest w_forget).
+    """Log an evaluation in two readable lines: the first ray (lowest w_forget), the last one.
 
-    'loss' is the training objective of each subset (retain loss and forget loss), evaluated on
-    the samples of the retained classes or of the forgotten classses.
+    With the default evaluation rays these are the extremes (1, 0) and (0, 1).
+
+    'loss' is the training objective of each subset (retain loss / forget loss), evaluated on
+    the samples of the retained classes / of the forgotten class(es).
 
     Args:
         tag: Prefix of the log lines (e.g. the epoch).
@@ -175,6 +179,27 @@ def sample_ray(alpha: float, device: torch.device) -> torch.Tensor:
     return torch.from_numpy(r).to(device)
 
 
+def build_eval_rays(n_rays: int) -> np.ndarray:
+    """Evaluation rays ``[w_retain, w_forget]``, ordered by increasing ``w_forget``.
+
+    The two extremes (1, 0) and (0, 1) plus ``n_rays`` evenly spaced interior rays (with the
+    default ``n_rays=11`` they are the 13 rays of the experiments).
+
+    Args:
+        n_rays: Number of interior rays.
+
+    Returns:
+        Array of shape ``(n_rays + 2, 2)``.
+    """
+    return np.vstack(
+        [
+            [1.0, 0.0],
+            circle_points(n_rays, min_angle=0.1, max_angle=np.pi / 2 - 0.1),
+            [0.0, 1.0],
+        ]
+    )
+
+
 @torch.no_grad()
 def evaluate(
     hnet: ResnetHyper,
@@ -190,7 +215,7 @@ def evaluate(
     """Evaluate the hypernetwork on a set of rays, using MIXED batches.
 
     For each ray it computes the accuracy and the training objective, separately for the samples
-    of the retained classes and for those of the forgotten classes. The objective is the one
+    of the retained classes and for those of the forgotten class(es). The objective is the one
     used in training: the retain loss (``--retain-loss``) on the retained-class samples and the
     forget loss (``--forget-loss``) on the forgotten-class samples, averaged over the samples.
 
@@ -217,7 +242,7 @@ def evaluate(
     for ray in rays:
         ray_tensor = torch.from_numpy(ray.astype(np.float32)).to(device)
         ray_tensor = ray_tensor / ray_tensor.sum()
-        weights = generate_weights(hnet, ray_tensor, base)
+        weights = generate_weights(hnet, ray_tensor, base)  # one generation per ray
 
         subsets = ("retain", "forget")
         num_samples = dict.fromkeys(subsets, 0)
@@ -264,13 +289,17 @@ def train(args: argparse.Namespace) -> None:
         ValueError: If ``--retain-loss kl`` is used without ``--base-ckpt``.
     """
     if args.retain_loss == "kl" and not args.base_ckpt:
-        raise ValueError("--retain-loss kl needs --base-ckpt")
+        raise ValueError("--retain-loss kl needs --base-ckpt (theta_0 is the anchor)")
     if args.forget_ce_cap is not None and args.forget_loss != "neg_ce":
         raise ValueError("--forget-ce-cap only applies to --forget-loss neg_ce")
     if args.full_retain and args.retain_ratio is not None:
         raise ValueError("--full-retain and --retain-ratio are mutually exclusive")
     if args.retain_ratio is not None and args.retain_ratio <= 0:
         raise ValueError("--retain-ratio must be > 0")
+    if args.delta_l2 < 0:
+        raise ValueError("--delta-l2 must be >= 0")
+    if args.delta_l2 > 0 and not args.base_ckpt:
+        raise ValueError("--delta-l2 needs --base-ckpt")
     device = get_device(no_cuda=args.no_cuda, gpus=args.gpus)
 
     # ---- nets
@@ -283,7 +312,7 @@ def train(args: argparse.Namespace) -> None:
         w_init_std=args.w_init_std,
     ).to(device)
     # target: the torchvision ResNet18 itself. Its own parameters are never used (the generated
-    # weights replace them at every call, see `forward_with_weights` function), only its buffers are.
+    # weights replace them at every call, see `forward_with_weights`), only its buffers are.
     net = build_reference_resnet18(NUM_CLASSES).to(device)
     net.requires_grad_(False)
     n_target = sum(s.numel() for s in layer_to_shape.values())
@@ -301,7 +330,8 @@ def train(args: argparse.Namespace) -> None:
         net.eval()
         logger.info(f"delta mode: base weights + frozen BN stats from {args.base_ckpt}")
     else:
-        # BatchNorm uses batch statistics
+        # BatchNorm uses batch statistics (as in the original code): always evaluate on
+        # *mixed* batches (all classes), never on forget-only batches
         net.train()
 
     # ---- data
@@ -333,21 +363,15 @@ def train(args: argparse.Namespace) -> None:
     forget_iter = cycle(data.forget_loader)
     forget_classes = torch.tensor(data.forget_classes, device=device)
 
-    # ---- optimization
+    # ---- optimisation
     optimizer = torch.optim.Adam(hnet.parameters(), lr=args.lr, weight_decay=args.wd)
     if args.solver == "epo":
         solver = EPOSolver(n_tasks=2, n_params=count_parameters(hnet))
     else:
         solver = LinearScalarizationSolver(n_tasks=2)
 
-    # evaluation rays [w_retain, w_forget]
-    test_rays = np.vstack(
-        [
-            [1.0, 0.0],
-            circle_points(args.n_rays, min_angle=0.1, max_angle=np.pi / 2 - 0.1),
-            [0.0, 1.0],
-        ]
-    )
+    # evaluation rays [w_retain, w_forget], ordered by increasing w_forget
+    test_rays = build_eval_rays(args.n_rays)
     results = {}
 
     # evaluation of the starting point (before any training), same pipeline as later epochs
@@ -367,11 +391,12 @@ def train(args: argparse.Namespace) -> None:
     log_eval("epoch 0 (initial model)", "test", t0)
 
     # mean training objectives of each epoch (over the steps, each with a different random ray)
-    train_log = {"retain_loss": [], "forget_loss": []}
+    train_log = {"retain_loss": [], "forget_loss": [], "delta_sq_norm": []}
     pbar = trange(args.n_epochs)
     for epoch in pbar:
         hnet.train()
         objective_sums = np.zeros(2)
+        delta_sq_sum = 0.0
         for xr, yr in data.retain_loader:
             xf, yf = next(forget_iter)
             xr, yr, xf, yf = xr.to(device), yr.to(device), xf.to(device), yf.to(device)
@@ -379,21 +404,28 @@ def train(args: argparse.Namespace) -> None:
 
             optimizer.zero_grad()
             ray = sample_ray(args.alpha, device)
-            # ray = torch.tensor([0.5, 0.5], device=device)
             weights = generate_weights(hnet, ray, base)
-            # single forward on the concatenated batch
+            # one forward on the concatenated batch -> BN statistics are shared
+            # between retain and forget samples (consistent with mixed-batch eval)
             logits = forward_with_weights(net, torch.cat([xr, xf]), weights)
             base_logits = None
             if args.retain_loss == "kl":
-                with torch.no_grad(): 
+                with torch.no_grad():  # theta_0 on the same retain batch (frozen BN stats)
                     base_logits = forward_with_weights(net, xr, base)
             l_retain = retain_loss(logits[:nr], yr, args.retain_loss, base_logits).mean()
             l_forget = forget_loss(
                 logits[nr:], yf, args.forget_loss, forget_classes, args.forget_ce_cap
             ).mean()
-            losses = torch.stack((l_retain, l_forget))
+            losses = torch.stack((l_retain, l_forget))  # reported objectives (no penalty)
+            if base is not None:
+                delta_sq = sum(((weights[k] - base[k]) ** 2).sum() for k in weights)
+                delta_sq_sum += float(delta_sq.detach())
+            # objectives given to the solver: the offset penalty is part of the retain one
+            solver_losses = losses
+            if args.delta_l2 > 0:
+                solver_losses = torch.stack((l_retain + args.delta_l2 * delta_sq, l_forget))
 
-            loss = solver(losses, ray, list(hnet.parameters()))
+            loss = solver(solver_losses, ray, list(hnet.parameters()))
             loss.backward()
             optimizer.step()
             objective_sums += losses.detach().cpu().numpy()
@@ -402,9 +434,11 @@ def train(args: argparse.Namespace) -> None:
         objective_sums /= len(data.retain_loader)
         train_log["retain_loss"].append(float(objective_sums[0]))
         train_log["forget_loss"].append(float(objective_sums[1]))
-        pbar.set_description(
-            f"train loss | retain set {objective_sums[0]:.4f} | forget set {objective_sums[1]:.4f}"
-        )
+        train_log["delta_sq_norm"].append(delta_sq_sum / len(data.retain_loader))
+        desc = f"train loss | retain set {objective_sums[0]:.4f} | forget set {objective_sums[1]:.4f}"
+        if base is not None:
+            desc += f" | |delta|^2 {train_log['delta_sq_norm'][-1]:.1f}"
+        pbar.set_description(desc)
 
         if (epoch + 1) % args.eval_every == 0 or epoch == args.n_epochs - 1:
             entry = {
@@ -456,7 +490,7 @@ def get_args() -> argparse.Namespace:
         "--base-ckpt",
         type=str,
         default=None,
-        help="pretrained ResNet18 state_dict -> delta mode (recommended)",
+        help="pretrained ResNet18 state_dict",
     )
     p.add_argument("--solver", type=str, choices=["ls", "epo"], default="ls")
     p.add_argument("--forget-loss", type=str, choices=["uniform", "neg_ce"], default="neg_ce")
@@ -481,7 +515,7 @@ def get_args() -> argparse.Namespace:
         "--w-init-std",
         type=float,
         default=0.1,
-        help="std of W init; use ~1e-3 in delta mode",
+        help="std of W init;s",
     )
     p.add_argument("--ray-hidden", type=int, default=100)
     p.add_argument(
@@ -501,6 +535,14 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--forget-bs", type=int, default=32)
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--wd", type=float, default=0.0)
+    p.add_argument(
+        "--delta-l2",
+        type=float,
+        default=0.0,
+        help="coefficient of lambda * |theta - theta_0|^2 added to the retain objective "
+        ": among the models that preserve the retain behaviour it favours "
+        "the one closest to the original model",
+    )
     p.add_argument("--eval-every", type=int, default=10)
     p.add_argument(
         "--n-rays",
