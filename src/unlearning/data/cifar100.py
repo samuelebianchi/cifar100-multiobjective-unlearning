@@ -12,7 +12,7 @@ import torch
 from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms
 
-from experiments.utils import seed_worker
+from unlearning.utils import seed_worker
 
 logger = logging.getLogger(__name__)
 
