@@ -38,7 +38,7 @@ def describe_forget_classes(classes: list[int], max_shown: int = 6) -> str:
     return f"{len(classes)} classes"
 
 
-def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "test") -> None:
+def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "val") -> None:
     """Print the trade-off table of a run and save the plots next to its results.
 
     Reads ``<run_dir>/results.json``, ``<run_dir>/config.json`` and
@@ -52,7 +52,7 @@ def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "test
     Args:
         run_dir: Folder of the run.
         epoch: Evaluated epoch to plot; if None the last one.
-        split: ``"test"`` or ``"train"``.
+        split: ``"val"``, ``"test"`` (only evaluated at the last epoch) or ``"train"``.
     """
     run = Path(run_dir)
     with (run / "results.json").open() as f:
@@ -95,7 +95,7 @@ def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "test
             f"{z['forget_acc'][0]:10.4f} {z['forget_loss'][0]:11.4f}   (epoch 0, ~pretrained)"
         )
     else:
-        print(f"initial model: not evaluated on the {split} split (only test at epoch 0)")
+        print(f"initial model: not evaluated on the {split} split (only val at epoch 0)")
 
     wf = [ray[1] for ray in r["ray"]]
     # 3x2 grid: the four line plots, then the bar chart over the whole last row
@@ -133,7 +133,7 @@ def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "test
     ax[1].grid(alpha=0.3)
 
     # (3) retain accuracy at the evaluated epochs for the first and the last ray
-    # (epoch 0 has only the test split, so epochs without this split are skipped)
+    # (epoch 0 has only the val split, so epochs without this split are skipped)
     eps = [e for e in epochs if split in res[f"epoch_{e}"]]
     for idx in (0, -1):
         name = f"ray w_forget = {wf[idx]:.3g}"

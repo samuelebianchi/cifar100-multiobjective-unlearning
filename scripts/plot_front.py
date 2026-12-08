@@ -1,6 +1,6 @@
 """Table + plots of the retain/forget trade-off from the results of a run.
 
-python scripts/plot_front.py outputs/ls_c0 [--epoch 50] [--split test|train]
+python scripts/plot_front.py outputs/ls_c0 [--epoch 50] [--split val|test|train]
 """
 
 import argparse
@@ -13,7 +13,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
     ap.add_argument("--epoch", type=int, default=None, help="default: last evaluated epoch")
-    ap.add_argument("--split", default="test", choices=["test", "train"])
+    ap.add_argument("--split", default="val", choices=["val", "test", "train"])
     args = ap.parse_args()
     plot_front(args.run_dir, args.epoch, args.split)
 

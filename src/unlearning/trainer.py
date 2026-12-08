@@ -143,7 +143,7 @@ def train(args: argparse.Namespace) -> None:
     t0 = evaluate(
         hnet,
         net,
-        data.test_loader,
+        data.val_loader,
         test_rays,
         device,
         data.forget_classes,
@@ -151,8 +151,8 @@ def train(args: argparse.Namespace) -> None:
         loss_kinds,
         args.forget_ce_cap,
     )
-    results["epoch_0"] = {"test": t0}
-    log_eval("epoch 0 (initial model)", "test", t0)
+    results["epoch_0"] = {"val": t0}
+    log_eval("epoch 0 (initial model)", "val", t0)
 
     # mean training objectives of each epoch (over the steps, each with a different random ray)
     train_log = {"retain_loss": [], "forget_loss": [], "delta_sq_norm": []}
@@ -206,10 +206,10 @@ def train(args: argparse.Namespace) -> None:
 
         if (epoch + 1) % args.eval_every == 0 or epoch == args.n_epochs - 1:
             entry = {
-                "test": evaluate(
+                "val": evaluate(
                     hnet,
                     net,
-                    data.test_loader,
+                    data.val_loader,
                     test_rays,
                     device,
                     data.forget_classes,
@@ -230,8 +230,21 @@ def train(args: argparse.Namespace) -> None:
                     loss_kinds,
                     args.forget_ce_cap,
                 )
+            if epoch == args.n_epochs - 1:
+                # the test set is used only once, on the final model
+                entry["test"] = evaluate(
+                    hnet,
+                    net,
+                    data.test_loader,
+                    test_rays,
+                    device,
+                    data.forget_classes,
+                    base,
+                    loss_kinds,
+                    args.forget_ce_cap,
+                )
             results[f"epoch_{epoch + 1}"] = entry
-            for split in ("test", "train"):
+            for split in ("val", "test", "train"):
                 if split in entry:
                     log_eval(f"epoch {epoch + 1}", split, entry[split])
             with (out_dir / "results.json").open("w") as f:

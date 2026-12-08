@@ -27,7 +27,7 @@ def log_eval(tag: str, split: str, res: dict[str, list]) -> None:
 
     Args:
         tag: Prefix of the log lines (e.g. the epoch).
-        split: Name of the evaluated split (``"test"`` or ``"train"``).
+        split: Name of the evaluated split (``"val"``, ``"test"`` or ``"train"``).
         res: Result dictionary returned by `evaluate`.
     """
     for i, name in ((0, "ray favouring RETAIN"), (-1, "ray favouring FORGET")):
