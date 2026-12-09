@@ -1,8 +1,4 @@
-"""Target network: the torchvision ResNet18 (CIFAR stem), called with external weights.
-
-Adapted from the ResNet target of the original implementation (Navon et al., ICLR 2021,
-https://github.com/AvivNavon/pareto-hypernetworks, MIT license).
-"""
+"""Target network: the torchvision ResNet18 (CIFAR stem), called with external weights."""
 
 from __future__ import annotations
 
