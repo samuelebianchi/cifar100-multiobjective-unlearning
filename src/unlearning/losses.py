@@ -1,6 +1,4 @@
-"""Retain and forget objectives of the unlearning problem."""
-
-from __future__ import annotations
+"""Objectives of the unlearning problem: retain and forget losses."""
 
 import torch
 import torch.nn.functional as F
@@ -12,24 +10,30 @@ def retain_loss(
     kind: str,
     base_logits: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Per-sample retain objective, to be minimised.
+    """Compute the loss on the samples to retain.
 
     Args:
-        logits: Model outputs, shape ``(B, C)``.
-        y: True labels, shape ``(B,)`` (used only by ``ce``).
-        kind: ``"kl"`` for KL(p_theta0 || p_theta), ``"ce"`` for the cross-entropy.
-        base_logits: Outputs of the original model theta_0 on the same samples (``kl`` only).
+        logits: Outputs of the model being trained, shape (B, C).
+        y: True labels, shape (B,) (used only by "ce").
+        kind: Type of loss to compute
+            - "kl": KL divergence between the original and current model distributions, KL(p_base || p_theta).
+            - "ce": cross-entropy between the model predictions and the real labels.
+        base_logits: Outputs of the original model on the same samples, shape (B, C).
 
     Returns:
-        Loss of each sample, shape ``(B,)``; the batch loss is its mean.
+        Scalar loss, mean over the batch.
+
+    Raises:
+        ValueError: If kind is not "kl" or "ce".
     """
-    if kind not in ("kl", "ce"):
-        raise ValueError(f"unknown retain loss kind: {kind!r}")
-    if kind == "kl":  # KL(p_theta0 || p_theta) on retain samples (eq. 3 of the EMOO-MU paper)
-        return F.kl_div(
-            F.log_softmax(logits, dim=1), F.softmax(base_logits, dim=1), reduction="none"
-        ).sum(dim=1)
-    return F.cross_entropy(logits, y, reduction="none")
+    if kind == "kl":
+        log_probs = F.log_softmax(logits, dim=1)
+        base_probs = F.softmax(base_logits, dim=1)
+        return F.kl_div(log_probs, base_probs, reduction="batchmean")
+    elif kind == "ce":
+        return F.cross_entropy(logits, y)
+    else:
+        raise ValueError(f"unknown retain loss: {kind}")
 
 
 def forget_loss(
@@ -37,37 +41,39 @@ def forget_loss(
     y: torch.Tensor,
     kind: str,
     forget_classes: torch.Tensor,
-    ce_cap: float | None = None,
 ) -> torch.Tensor:
-    """Per-sample forget objective, to be minimised.
+    """Compute the loss on the samples to forget.
 
     Args:
-        logits: Model outputs, shape ``(B, C)``.
-        y: True labels, shape ``(B,)`` (used only by ``neg_ce``).
-        kind: ``"uniform"`` for KL(U_S || p_theta), ``"neg_ce"`` for ``-CE``. U_S is the
-            uniform distribution over the surviving classes S (all the classes except the
-            forgotten ones) and p_theta the softmax over all the classes. It equals
-            ``-mean_{c in S} log p_theta(c) - log |S|``: it is >= 0 and goes to zero when the
-            probability is spread uniformly over S and no mass is left on the forgotten classes.
-        forget_classes: Labels of the forgotten classes, shape ``(k,)`` (``uniform`` only).
-        ce_cap: Only for ``neg_ce``: the cross-entropy is clamped at this value, so the loss is
-            ``-min(CE, ce_cap)``. If None the ascent is unbounded.
+        logits: Outputs of the model being trained, shape (B, C).
+        y: True labels, shape (B,) (used only by "neg_ce")
+        kind: Type of loss to compute
+            - "uniform": KL divergence toward a uniform distribution:
+               KL(U_S || p_theta), where U_S is uniform over the classes to be retained; 
+            - "neg_ce": negative cross-entropy (gradient ascent).
+        forget_classes: Labels of the forgotten classes, shape (k,) (used only by "uniform").
 
     Returns:
-        Loss of each sample, shape ``(B,)``; the batch loss is its mean. ``neg_ce`` is negative
-        and unbounded below unless ``ce_cap`` is set.
+        Scalar loss, mean over the batch. "neg_ce" is negative and unbounded below.
+
+    Raises:
+        ValueError: If kind is not "uniform" or "neg_ce".
     """
     if kind == "uniform":
-        # U_S: uniform over the surviving classes, 0 on the forgotten ones (kl_div gives 0 there)
+        log_probs = F.log_softmax(logits, dim=1)
+
+        # Building the uniform distribution across the classes to be retained
+        # Create a target vector as long as the number of classes, with all elements initialized to 1
         target = torch.ones(logits.size(1), device=logits.device)
+        # Set the target probability for the classes to be forgotten to 0
         target[forget_classes] = 0.0
-        target = (target / target.sum()).expand_as(logits)
-        return F.kl_div(F.log_softmax(logits, dim=1), target, reduction="none").sum(dim=1)
-    if kind != "neg_ce":
-        raise ValueError(f"unknown forget loss kind: {kind!r}")
-    # 'neg_ce': gradient ascent on the forget set. The solver MINIMISES the loss, so the sign
-    # must be negative (a plain +CE would make the model learn the forget class).
-    ce = F.cross_entropy(logits, y, reduction="none")
-    if ce_cap is not None:  # beyond the cap the gradient is zero: the objective is bounded
-        ce = ce.clamp(max=ce_cap)
-    return -ce
+        # Normalize the vector so that its sum is 1
+        target = target / target.sum()
+
+        target = target.expand_as(log_probs)  # replicate this ideal distribution for each element in the batch.
+        return F.kl_div(log_probs, target, reduction="batchmean") # KL divergence between the model prediction and the uniform distribution
+    elif kind == "neg_ce":
+        # The solver minimises the loss, but we want to maximize the error, so we have to flip the sign
+        return -F.cross_entropy(logits, y)  
+    else:
+        raise ValueError(f"unknown forget loss: {kind}")
