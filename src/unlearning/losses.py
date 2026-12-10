@@ -18,10 +18,10 @@ def retain_loss(
         kind: Type of loss to compute
             - "kl": KL divergence between the original and current model distributions, KL(p_base || p_theta).
             - "ce": cross-entropy between the model predictions and the real labels.
-        base_logits: Outputs of the original model on the same samples, shape (B, C).
+        base_logits: Outputs of the original model on the same samples, shape (B, C) (used only by "kl").
 
     Returns:
-        Scalar loss, mean over the batch.
+        Loss of each sample, shape ``(B,)``
 
     Raises:
         ValueError: If kind is not "kl" or "ce".
@@ -29,9 +29,10 @@ def retain_loss(
     if kind == "kl":
         log_probs = F.log_softmax(logits, dim=1)
         base_probs = F.softmax(base_logits, dim=1)
-        return F.kl_div(log_probs, base_probs, reduction="batchmean")
+        kl_per_class = F.kl_div(log_probs, base_probs, reduction="none")  # shape (B, C)
+        return kl_per_class.sum(dim=1)
     elif kind == "ce":
-        return F.cross_entropy(logits, y)
+        return F.cross_entropy(logits, y, reduction="none")
     else:
         raise ValueError(f"unknown retain loss: {kind}")
 
@@ -54,7 +55,7 @@ def forget_loss(
         forget_classes: Labels of the forgotten classes, shape (k,) (used only by "uniform").
 
     Returns:
-        Scalar loss, mean over the batch. "neg_ce" is negative and unbounded below.
+        Loss of each sample, shape ``(B,)``
 
     Raises:
         ValueError: If kind is not "uniform" or "neg_ce".
@@ -71,9 +72,12 @@ def forget_loss(
         target = target / target.sum()
 
         target = target.expand_as(log_probs)  # replicate this ideal distribution for each element in the batch.
-        return F.kl_div(log_probs, target, reduction="batchmean") # KL divergence between the model prediction and the uniform distribution
+        # KL divergence between the model prediction and the uniform distribution:
+        # computed for each class, then summed over the classes of each sample
+        kl_per_class = F.kl_div(log_probs, target, reduction="none")  # shape (B, C)
+        return kl_per_class.sum(dim=1)  # shape (B,)
     elif kind == "neg_ce":
-        # The solver minimises the loss, but we want to maximize the error, so we have to flip the sign
-        return -F.cross_entropy(logits, y)  
+        # The solver minimizes the loss, but we want to maximize the error, so we have to flip the sign
+        return -F.cross_entropy(logits, y, reduction="none")
     else:
         raise ValueError(f"unknown forget loss: {kind}")

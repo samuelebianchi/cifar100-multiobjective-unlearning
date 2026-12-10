@@ -28,12 +28,6 @@ def get_args() -> argparse.Namespace:
     p.add_argument("--solver", type=str, choices=["ls", "epo"], default="ls")
     p.add_argument("--forget-loss", type=str, choices=["uniform", "neg_ce"], default="neg_ce")
     p.add_argument(
-        "--forget-ce-cap",
-        type=float,
-        default=None,
-        help="neg_ce only: forget loss = -min(CE, cap) instead of the unbounded -CE",
-    )
-    p.add_argument(
         "--retain-loss",
         type=str,
         choices=["ce", "kl"],
