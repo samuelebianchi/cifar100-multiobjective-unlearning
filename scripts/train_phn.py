@@ -28,7 +28,7 @@ def get_args() -> argparse.Namespace:
         "added to its weights, and it is the reference of the KL retain loss",
     )
     p.add_argument("--solver", type=str, choices=["ls", "epo"], default="ls")
-    p.add_argument("--forget-loss", type=str, choices=["uniform", "neg_ce"], default="neg_ce")
+    p.add_argument("--forget-loss", type=str, choices=["uniform", "neg_ce"], default="uniform")
     p.add_argument(
         "--retain-loss",
         type=str,
