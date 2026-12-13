@@ -4,6 +4,7 @@ Run from the repo root:  python scripts/train_phn.py --help
 """
 
 import argparse
+from pathlib import Path
 
 from unlearning.constants import HN_NUM_WS
 from unlearning.trainer import train
@@ -33,7 +34,7 @@ def get_args() -> argparse.Namespace:
         type=str,
         choices=["ce", "kl"],
         default="ce",
-        help="ce: cross-entropy on labels: kl: KL(p_theta0 || p_theta)",
+        help="ce: cross-entropy on labels; kl: KL(p_theta0 || p_theta)",
     )
     p.add_argument("--n-epochs", type=int, default=50)
     p.add_argument("--alpha", type=float, default=0.2, help="Dirichlet alpha for rays")
@@ -91,7 +92,12 @@ def main() -> None:
     """Parse the command line, save the configuration of the run and train."""
     args = get_args()
     set_seed(args.seed)
-    set_logger()
+
+    # The messages of the run are saved in the output folder, together with the other files of the run
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    set_logger(out_dir / "train.log")
+
     save_args(folder=args.out_dir, args=args)
     train(args)
 
