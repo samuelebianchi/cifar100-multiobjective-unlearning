@@ -134,16 +134,19 @@ def train(args: argparse.Namespace) -> None:
     else:
         solver = LinearScalarizationSolver(n_tasks=2)
 
-    # Evaluation of the initial model on the evluation rays
+    # Evaluation of the initial model on the evaluation rays
+    # Note: the initial model is (almost) the pretrained model, and it is evaluated
+    # on the validation and test set only as a comparison after the training phase
     test_rays = build_eval_rays(args.n_rays)
     loss_kinds = (args.retain_loss, args.forget_loss)
-    results = {}
-    results["epoch_0"] = {
-        "val": evaluate(
-            hnet, net, data.val_loader, test_rays, device, data.forget_classes, base, loss_kinds
+    results = {"epoch_0": {}}
+    initial_loaders = {"val": data.val_loader, "test": data.test_loader}
+
+    for split, loader in initial_loaders.items():
+        results["epoch_0"][split] = evaluate(
+                hnet, net, loader, test_rays, device, data.forget_classes, base, loss_kinds
         )
-    }
-    log_eval("epoch 0 (initial model)", "val", results["epoch_0"]["val"])
+        log_eval("epoch 0 (initial model)", split, results["epoch_0"][split])
 
     # Training the hypernetwork
     train_log = {"retain_loss": [], "forget_loss": [], "delta_sq_norm": []}
