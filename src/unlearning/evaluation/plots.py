@@ -68,8 +68,6 @@ def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "val"
     rl, fl = r["retain_loss"], r["forget_loss"]
     retain_name = RETAIN_LOSS_NAMES.get(cfg["retain_loss"], cfg["retain_loss"])
     forget_name = FORGET_LOSS_NAMES.get(cfg["forget_loss"], cfg["forget_loss"])
-    if cfg.get("forget_ce_cap") is not None:  # bounded ascent: -min(CE, cap)
-        forget_name = f"-min(CE, {cfg['forget_ce_cap']:g})"
     solver = cfg["solver"].upper()
     forget_cls = describe_forget_classes(list(cfg["forget_classes"]))
 
@@ -77,6 +75,8 @@ def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "val"
         f"{run} | epoch {ep} | {split} set | solver {solver} | "
         f"retain loss: {retain_name} | forget loss: {forget_name} | forgotten classes: {forget_cls}"
     )
+
+    # Printing the trade-off table of the run along the rays
     print(
         f"{'w_retain':>8} {'w_forget':>8} | {'retain_acc':>10} {'retain_loss':>11} | "
         f"{'forget_acc':>10} {'forget_loss':>11}"
@@ -90,9 +90,14 @@ def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "val"
     # reference model: the model before any training (epoch 0)
     z = res.get("epoch_0", {}).get(split)
     if z is not None:
+        # in delta mode the initial model is (almost) the pretrained one, in full mode it is random
+        if cfg.get("delta", False):
+            initial_note = "(epoch 0, ~pretrained)"
+        else:
+            initial_note = "(epoch 0, random initialisation)"
         print(
             f"{'initial':>8} {'model':>8} | {z['retain_acc'][0]:10.4f} {z['retain_loss'][0]:11.4f} | "
-            f"{z['forget_acc'][0]:10.4f} {z['forget_loss'][0]:11.4f}   (epoch 0, ~pretrained)"
+            f"{z['forget_acc'][0]:10.4f} {z['forget_loss'][0]:11.4f}   {initial_note}"
         )
     else:
         print(f"initial model: not evaluated on the {split} split (only val at epoch 0)")
@@ -107,7 +112,7 @@ def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "val"
         f"{run.name} | {split} set | epoch {ep} | solver {solver} | "
         f"retain loss: {retain_name} | forget loss: {forget_name} | "
         f"forgotten classes: {forget_cls}",
-        fontsize=10,
+        fontsize=12,
     )
 
     # (1) Pareto front in loss space
@@ -135,7 +140,8 @@ def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "val"
     # (3) retain accuracy at the evaluated epochs for the first and the last ray
     # (epoch 0 has only the val split, so epochs without this split are skipped)
     eps = [e for e in epochs if split in res[f"epoch_{e}"]]
-    for idx in (0, -1):
+    last_ray = len(wf) - 1
+    for idx in (0, last_ray):
         name = f"ray w_forget = {wf[idx]:.3g}"
         ax[2].plot(
             eps,
@@ -154,15 +160,13 @@ def plot_front(run_dir: str | Path, epoch: int | None = None, split: str = "val"
     # hence one y axis each
     # with the negative cross-entropy (gradient ascent) the forget objective is negative and
     # decreasing: it is multiplied by -1 here, so the plot shows the cross-entropy that the
-    # ascent increases (or min(CE, cap) when the ascent is bounded)
+    # ascent increases
     forget_train = train_log["forget_loss"]
     forget_train_name = forget_name
     forget_train_label = "forget loss"
     if cfg["forget_loss"] == "neg_ce":
         forget_train = [-v for v in forget_train]
-        cap = cfg.get("forget_ce_cap")
-        forget_train_name = "cross-entropy" if cap is None else f"min(CE, {cap:g})"
-        forget_train_name += " (forget loss x -1)"
+        forget_train_name = "cross-entropy (forget loss x -1)"
         forget_train_label = "forget loss x -1"
     train_eps = range(1, len(train_log["retain_loss"]) + 1)
     ax[3].plot(train_eps, train_log["retain_loss"], color="tab:blue", label="retain loss")

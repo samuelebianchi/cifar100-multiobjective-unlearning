@@ -97,21 +97,20 @@ class ResnetHyper(nn.Module):
 
 
 def generate_weights(
-    hnet: ResnetHyper, ray: torch.Tensor, base: dict[str, torch.Tensor] | None
+    hnet: ResnetHyper, ray: torch.Tensor, base: dict[str, torch.Tensor]
 ) -> dict[str, torch.Tensor]:
     """Generate the weights of the target network for a preference ray.
 
     Args:
         hnet: The hypernetwork.
         ray: Preference ray [w_retain, w_forget].
-        base: Weights of the pretrained model. If given, they are added to the
-            hypernetwork output, so the hypernetwork only learns the change.
+        base: Weights of the pretrained model, added to the hypernetwork output,
+            so the hypernetwork only learns the change.
 
     Returns:
         Dictionary mapping each parameter name to its tensor.
     """
     weights = hnet(ray)
-    if base is not None:
-        for name in weights:
-            weights[name] = base[name] + weights[name]
+    for name in weights:
+        weights[name] = base[name] + weights[name]
     return weights

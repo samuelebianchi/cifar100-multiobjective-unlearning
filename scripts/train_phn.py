@@ -22,8 +22,9 @@ def get_args() -> argparse.Namespace:
     p.add_argument(
         "--base-ckpt",
         type=str,
-        default=None,
-        help="pretrained ResNet18 state_dict",
+        required=True,
+        help="pretrained ResNet18 state_dict (theta_0): the hypernetwork learns a correction "
+        "added to its weights, and it is the reference of the KL retain loss",
     )
     p.add_argument("--solver", type=str, choices=["ls", "epo"], default="ls")
     p.add_argument("--forget-loss", type=str, choices=["uniform", "neg_ce"], default="neg_ce")
@@ -32,7 +33,7 @@ def get_args() -> argparse.Namespace:
         type=str,
         choices=["ce", "kl"],
         default="ce",
-        help="ce: cross-entropy on labels; kl: KL(p_theta0 || p_theta), needs --base-ckpt",
+        help="ce: cross-entropy on labels: kl: KL(p_theta0 || p_theta)",
     )
     p.add_argument("--n-epochs", type=int, default=50)
     p.add_argument("--alpha", type=float, default=0.2, help="Dirichlet alpha for rays")

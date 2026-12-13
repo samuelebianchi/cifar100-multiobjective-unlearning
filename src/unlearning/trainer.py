@@ -49,14 +49,10 @@ def train(args: argparse.Namespace) -> None:
         ValueError: If the combination of arguments is not valid.
     """
     # Checking the arguments
-    if args.retain_loss == "kl" and not args.base_ckpt:
-        raise ValueError("--retain-loss kl needs --base-ckpt (theta_0 is the anchor)")
     if args.full_retain and args.retain_ratio is not None:
         raise ValueError("--full-retain and --retain-ratio are mutually exclusive")
     if args.delta_l2 < 0:
         raise ValueError("--delta-l2 must be >= 0")
-    if args.delta_l2 > 0 and not args.base_ckpt:
-        raise ValueError("--delta-l2 needs --base-ckpt")
 
     device = get_device(no_cuda=args.no_cuda, gpus=args.gpus)
 
@@ -82,19 +78,15 @@ def train(args: argparse.Namespace) -> None:
         f"| chunks: {hnet.num_chunks}"
     )
 
-    # Initializing the target network with the pretrained model theta_0 (optional)
-    base = None
-    if args.base_ckpt:
-        net.load_state_dict(torch.load(args.base_ckpt, map_location=device, weights_only=True))
-        base = {}
-        for name, param in net.named_parameters():
-            base[name] = param.detach().clone()
-        # BatchNorm uses the frozen statistics of the pretrained model, in training and evaluation
-        net.eval()
-        logger.info(f"delta mode: base weights + frozen BN stats from {args.base_ckpt}")
-    else:
-        # BatchNorm uses the batch statistics: evaluate only on batches with all the classes
-        net.train()
+    # Initializing the target network with the pretrained model theta_0.
+    # The hypernetwork output is added to the weights of theta_0 (`base`) so it learns a correction
+    base = {}
+    net.load_state_dict(torch.load(args.base_ckpt, map_location=device, weights_only=True))
+    for name, param in net.named_parameters():
+        base[name] = param.detach().clone()
+    # BatchNorm uses the frozen statistics of the pretrained model, in training and evaluation
+    net.eval()
+    logger.info(f"base weights + frozen BN stats from {args.base_ckpt}")
 
     
     if args.full_retain:
@@ -190,11 +182,10 @@ def train(args: argparse.Namespace) -> None:
             l_forget = forget_loss(logits[n_retain:], yf, args.forget_loss, forget_classes).mean()
 
             # Squared distance between the generated weights and theta_0
-            if base is not None:
-                delta_sq = 0
-                for name in weights:
-                    delta_sq = delta_sq + ((weights[name] - base[name]) ** 2).sum()
-                delta_sq_sum += delta_sq.item()
+            delta_sq = 0
+            for name in weights:
+                delta_sq = delta_sq + ((weights[name] - base[name]) ** 2).sum()
+            delta_sq_sum += delta_sq.item()
 
             # If delta_l2 > 0 the L2 penalty is added to the retain objective given to the solver,
             # but the logged losses do not include it
@@ -219,10 +210,10 @@ def train(args: argparse.Namespace) -> None:
         train_log["forget_loss"].append(mean_forget)
         train_log["delta_sq_norm"].append(mean_delta_sq)
 
-        desc = f"train loss | retain set {mean_retain:.4f} | forget set {mean_forget:.4f}"
-        if base is not None:
-            desc += f" | |delta|^2 {mean_delta_sq:.1f}"
-        pbar.set_description(desc)
+        pbar.set_description(
+            f"train loss | retain set {mean_retain:.4f} | forget set {mean_forget:.4f} "
+            f"| |delta|^2 {mean_delta_sq:.1f}"
+        )
 
         # Periodic evaluation
         is_last_epoch = epoch == args.n_epochs - 1

@@ -44,7 +44,7 @@ def evaluate(
     rays: np.ndarray,
     device: torch.device,
     forget_classes: Sequence[int],
-    base: dict[str, torch.Tensor] | None = None,
+    base: dict[str, torch.Tensor],
     loss_kinds: tuple[str, str] = ("ce", "uniform"),
 ) -> dict[str, list]:
     """Evaluate the hypernetwork on a set of rays, using batches with all the classes.
@@ -60,7 +60,7 @@ def evaluate(
         rays: Preference rays [w_retain, w_forget], shape (n_rays, 2).
         device: Device where the evaluation runs.
         forget_classes: Labels of the forgotten classes.
-        base: Weights of the pretrained model, or None.
+        base: Weights of the pretrained model, added to the hypernetwork output.
         loss_kinds: (retain_kind, forget_kind) of the training losses.
 
     Returns:
