@@ -43,7 +43,7 @@ def get_args() -> argparse.Namespace:
     p.add_argument(
         "--w-init-std",
         type=float,
-        default=0.1,
+        default=0.0001,
         help="std of W init;s",
     )
     p.add_argument("--ray-hidden", type=int, default=100)

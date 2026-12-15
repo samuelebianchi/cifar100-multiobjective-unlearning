@@ -134,9 +134,9 @@ def train(args: argparse.Namespace) -> None:
     else:
         solver = LinearScalarizationSolver(n_tasks=2)
 
-    # Evaluation of the initial model on the evaluation rays
-    # Note: the initial model is (almost) the pretrained model, and it is evaluated
-    # on the validation and test set only as a comparison after the training phase
+    # Evaluation of the initial model on the evaluation rays.
+    # The initial model is (almost) the pretrained model. It is evaluated on the validation
+    # and test sets before the training, only to be compared with the trained model afterwards
     test_rays = build_eval_rays(args.n_rays)
     loss_kinds = (args.retain_loss, args.forget_loss)
     results = {"epoch_0": {}}
