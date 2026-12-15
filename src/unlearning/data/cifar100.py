@@ -145,7 +145,7 @@ class UnlearningData:
         retain_idx = train_idx[~is_forget]
 
         # - The retain set is obtained as a random subset of the retain images
-        # by randomly selecting the retain indices from ``retain_idx``
+        # selecting the same number of indices from every retained class
         # - The forget set is obtained using all the forget indices from ``forget_idx``
         if retain_ratio is not None:
             if retain_ratio <= 0:
@@ -158,15 +158,43 @@ class UnlearningData:
                     f"(ratio {retain_ratio} x {len(forget_idx)} forget samples): "
                     "the retain set is capped"
                 )
-            rng = np.random.default_rng(seed)
-            retain_idx = rng.choice(retain_idx, size=n_retain, replace=False)
-            retain_idx = np.sort(retain_idx)
+
+            # The selection is stratified: every retained class has the same number of images
+            # (n_retain // n_classes). The remaining images (n_retain % n_classes) are given
+            # one each to randomly chosen classes, so that every class appears in the retain set
+            rng = np.random.default_rng(seed)  # random generator with a seed 
+
+            retain_classes = np.unique(targets[retain_idx])  # labels of the retained classes
+            n_classes = len(retain_classes)  # number of retained classes
+            images_per_class = n_retain // n_classes  # images every class gets
+            n_extra = n_retain % n_classes  # images left over after the equal split
+            
+            # Randomly choosing the classes that get one more image
+            classes_with_extra = rng.choice(retain_classes, size=n_extra, replace=False)
+            selected_idx = []  # indices of the images chosen for the retain set
+
+            for c in retain_classes:
+                n_images = images_per_class
+                if c in classes_with_extra:
+                    n_images = n_images + 1  # this class gets one more image
+
+                # Indices of the available images of the class c
+                class_idx = retain_idx[targets[retain_idx] == c]
+
+                # Safety: never ask for more images than the class has
+                n_images = min(n_images, len(class_idx))
+
+                # Randomly choosing n_images different images of the class c
+                chosen = rng.choice(class_idx, size=n_images, replace=False)
+                selected_idx.extend(chosen)
+
+            retain_idx = np.sort(np.array(selected_idx))  # final retain indices
 
         # Building the forget and retain sets using the indexes
         self.retain_set = Subset(train_aug, retain_idx)
         self.forget_set = Subset(train_aug, forget_idx)
 
-        # 5. Creating the data loaders (one seeded generator per shuffled loader)
+        # 4. Creating the data loaders (one seeded generator per shuffled loader)
         generator_retain = torch.Generator()
         generator_retain.manual_seed(seed)
         generator_forget = torch.Generator()
